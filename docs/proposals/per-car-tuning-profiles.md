@@ -22,7 +22,10 @@ making it per-car.
 - **Goal:** device swaps between cars apply the right tuning with zero
   interaction.
 - **Goal:** no changes to any existing reader or writer of the tuning keys.
-- **Non-goal:** per-car storage for anything beyond tuning params.
+- **Non-goal (MVP):** per-car storage for anything beyond tuning params.
+  The selected driving model is the obvious next candidate but has an apply-
+  timing constraint the tuning keys don't — see "Extension: per-car driving
+  model" below.
 - **Non-goal:** distinguishing two cars of the *same* platform (see VIN
   discussion below).
 
@@ -108,6 +111,44 @@ ever materializes, the compatible extension is VIN-keyed *sub*-profiles under
 the fingerprint key, with fingerprint-level values as fallback — a missed
 VIN query then degrades to "right platform, shared tuning" rather than "no
 profile".
+
+## Extension: per-car driving model (v2, not MVP)
+
+Different cars genuinely want different models (e.g. the BluePilot
+recommended settings suggest legacy WD40 for smaller vehicles and WD40 /
+Notre Dame for the large ones), so per-car model selection is a real use
+case. Mechanically it fits the design as-is: the applier is knob-agnostic,
+and `ModelManager_ActiveBundle` is just another param a profile could name
+(a JSON bundle object rather than a scalar, which the copy doesn't care
+about).
+
+What keeps it out of the MVP is apply timing, not storage. The tuning keys
+are re-read continuously while onroad (that's what live debug adjustment
+relies on), so applying them at fingerprint time takes effect the same
+drive. `modeld` instead reads the active bundle **once, in its constructor
+at process start** (`sunnypilot/modeld_v2/modeld.py`), and modeld starts
+onroad — concurrently with the card process fingerprinting. An applier
+writing `ModelManager_ActiveBundle` at fingerprint time races that read,
+and restarting modeld mid-drive to pick up the new value is not acceptable
+(no model output until reinit). The honest behavior is: after a car swap,
+the per-car model lands one ignition late; every subsequent ignition is
+correct.
+
+Two softeners:
+
+- `validate_active_bundle()` already degrades safely — if a profile applies
+  a bundle whose artifacts aren't on disk (cache cleared, never downloaded
+  on this device), it resets to the stock model rather than wedging modeld.
+- Both cars' bundles stay in the local model cache once downloaded, so in
+  steady state the swap lag is the only cost, and only on the first drive
+  after a swap.
+
+Also worth noting: `ModelManager_ActiveBundle` is `PERSISTENT` but
+deliberately **not** `BACKUP` (bundles reference locally downloaded
+artifacts), so a profile that includes it would make model choice ride
+sunnylink settings backup indirectly. That's probably fine — the
+missing-artifacts path degrades to stock — but it's a behavior change to
+call out if/when this extension lands.
 
 ## Testing
 
