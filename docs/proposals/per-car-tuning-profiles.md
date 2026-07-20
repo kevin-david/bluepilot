@@ -98,6 +98,19 @@ Corollary: if a car's settled profile drifts far from `1.0`, that's evidence
 the platform's entry in the gain table is mistuned — worth a separate PR to
 fix the constant rather than living with a big multiplier.
 
+## Interaction with params migration (key renames)
+
+Profile entries store param names as JSON strings, invisible to
+`sunnypilot/system/params_migration.py` — which does rename tuning keys
+between releases (e.g. `FordAngleLowSpeedFactor` → `FordLowSpeedFactor_ang`).
+An unhandled rename would silently orphan the old name inside every profile:
+the applier would write a key nothing reads, and the new key would fall back
+to default. The implementation must either extend the migration table to also
+rewrite names inside `CarTuningProfiles`, or have the applier drop-and-log
+profile keys that no longer exist in `params_keys.h` (write-back then
+repopulates under the new name after the first re-tune). The migration-table
+extension is the right call — it preserves the tuned values.
+
 ## Forced / manual fingerprints
 
 No special-casing needed. A manual platform selection (`CarPlatformBundle`
