@@ -50,6 +50,11 @@ a small applier copies values in and out per car. Nothing downstream changes.
    matching profile's values into the flat keys with ordinary `params.put`.
    Fingerprinting runs every ignition, so car swaps apply the right profile
    with zero interaction — the MVP needs no UI at all.
+   On a **profile miss** (a car this device hasn't tuned yet), reset the
+   profile-managed keys to their `params_keys.h` defaults and seed the new
+   car's profile from those — leaving the previous car's values active on an
+   unknown car would be the one behavior worse than the status quo. (`MOCK`
+   stays a pure no-op: no control is running, so there's nothing to reset.)
 
 3. **Write-back:** after a knob changes (settings page or live debug
    adjuster), save the current flat values into the profile for the current
@@ -65,6 +70,33 @@ Why this storage works with existing machinery for free: Params files in
 mid-write power cuts), `PERSISTENT` survives reboots/branch swaps/re-flashes,
 the `JSON` type gives parsed dicts in Python, and `BACKUP` means profiles
 ride along in sunnylink settings backup/restore.
+
+## Interaction with BluePilot's per-platform defaults
+
+BluePilot's shipped curvature/angle defaults live in a different layer than
+the keys profiles manage, and the two compose rather than conflict:
+
+- **Hard-coded per-platform gains** (`_GAIN_CAN` / `_GAIN_CANFD_BOF` /
+  `_GAIN_CANFD_SUV` in `opendbc/sunnypilot/car/ford/lateral_angle_ext.py`)
+  are selected off `carFingerprint` in `update_angle_params()` — the same
+  dispatch profiles use. They are not user-tunable and not stored in Params,
+  so profiles never touch them; they already switch per-car on their own.
+- **The user feel-factor params** (`FordLowSpeedFactor_ang` etc.) multiply
+  on top of those gains, with a `params_keys.h` default of `1.0` = "platform
+  default feel". These are what profiles store.
+
+So the layering after this proposal is: platform gain table (code,
+per-fingerprint) × user multiplier (profile, per-fingerprint). A car with no
+profile gets multipliers reset to `1.0` (see the miss path above), i.e. pure
+BluePilot platform defaults — exactly what a fresh install gets today. This
+is also why profiles don't need per-platform *default* knowledge: resetting
+a managed key to its `params_keys.h` default is always the correct "no
+opinion yet" state, because the platform-specific opinion lives in the gain
+tables.
+
+Corollary: if a car's settled profile drifts far from `1.0`, that's evidence
+the platform's entry in the gain table is mistuned — worth a separate PR to
+fix the constant rather than living with a big multiplier.
 
 ## Forced / manual fingerprints
 
